@@ -77,7 +77,7 @@ jobs:
       # The report step comes first so HIGH findings are visible even when the
       # gate below fails the job on CRITICAL.
       - name: Trivy report (HIGH and CRITICAL, informational)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.28.0
         with:
           image-ref: devops-task:ci
           severity: HIGH,CRITICAL
@@ -85,7 +85,7 @@ jobs:
           format: table
 
       - name: Trivy gate (fail on fixable CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.28.0
         with:
           image-ref: devops-task:ci
           severity: CRITICAL
