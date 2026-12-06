@@ -1,0 +1,24 @@
+# Needs metrics-server. kind does not include it (see the README).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: app
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: app
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          # Percent of the CPU *request* (50m), so 70% is 35m per pod.
+          averageUtilization: 70
+  behavior:
+    scaleDown:
+      # Avoid flapping: wait 5 minutes of low load before removing pods.
+      stabilizationWindowSeconds: 300

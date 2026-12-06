@@ -1,0 +1,10 @@
+# Keeps at least one pod running during voluntary disruptions such as a node drain.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: app
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: app

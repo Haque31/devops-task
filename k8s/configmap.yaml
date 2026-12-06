@@ -1,0 +1,10 @@
+# Non-sensitive settings only. Sensitive values go in a Secret that is created
+# from the command line and never committed (see the README).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+data:
+  PORT: "8080"
+  LOG_LEVEL: "INFO"
+  ENVIRONMENT: "kind"
