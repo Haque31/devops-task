@@ -1,0 +1,8 @@
+[Unit]
+Description=Host health check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/system_health.sh --log-file /var/log/health_log.txt
+# A non-zero exit (warning or critical) marks the unit failed on purpose,
+# so "systemctl --failed" and monitoring can see it.
