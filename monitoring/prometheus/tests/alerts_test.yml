@@ -1,0 +1,66 @@
+# Unit tests for the alert rules. Run from the repo root with:
+#   docker run --rm -v "$PWD/monitoring/prometheus:/p" --entrypoint promtool prom/prometheus:v3.16.0 test rules /p/tests/alerts_test.yml
+rule_files:
+  - ../rules/alerts.yml
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="app", instance="app:8080"}'
+        values: '1 1 0 0 0 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: AppDown
+        exp_alerts: []
+      - eval_time: 150s
+        alertname: AppDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: app, instance: "app:8080"}
+            exp_annotations:
+              summary: "App instance app:8080 is down"
+              description: "Prometheus could not scrape /metrics for 1 minute. The scrape interval is 15s, so this is about four missed scrapes: long enough to ignore a single dropped scrape or a restart, short enough to page quickly for a one-container service."
+  # 10 req/s of which 20% are 5xx, for 15 minutes -> HighErrorRate must fire
+  - interval: 15s
+    input_series:
+      - series: 'http_requests_total{method="GET",path="/",status="200"}'
+        values: '0+120x80'
+      - series: 'http_errors_total{method="GET",path="/"}'
+        values: '0+30x80'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "More than 5% of requests are failing with 5xx"
+              description: "5xx ratio over 5 minutes is above 5%. The second condition (over 0.1 requests per second, about 30 requests in the window) stops one failed request on an idle service from alerting. 'for: 5m' means the problem must persist, not just spike."
+  # Idle service: 1 request in 15 minutes and it failed -> 100% errors but must NOT alert
+  - interval: 15s
+    input_series:
+      - series: 'http_requests_total{method="GET",path="/"}'
+        values: '0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'http_errors_total{method="GET",path="/"}'
+        values: '0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: HighErrorRate
+        exp_alerts: []
+  # Container at 95% of a 128 MiB limit for 10m -> fires; container with no limit (0) at high usage -> must not
+  - interval: 15s
+    input_series:
+      - series: 'container_memory_working_set_bytes{name="app-1"}'
+        values: '127000000+0x60'
+      - series: 'container_spec_memory_limit_bytes{name="app-1"}'
+        values: '134217728+0x60'
+      - series: 'container_memory_working_set_bytes{name="nolimit-1"}'
+        values: '900000000+0x60'
+      - series: 'container_spec_memory_limit_bytes{name="nolimit-1"}'
+        values: '0+0x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, name: app-1}
+            exp_annotations:
+              summary: "Container app-1 is using over 90% of its memory limit"
+              description: "Working set (not total usage) is what the kernel uses to decide on OOM kills. Above 90% for 5 minutes means it is sitting close to the limit, not just touching it. Containers with no limit are excluded."

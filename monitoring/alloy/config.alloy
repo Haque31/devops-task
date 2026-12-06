@@ -1,0 +1,70 @@
+// Discover every container through the Docker socket and ship its logs to Loki.
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  // The Compose service name (app, grafana, ...) is stable across restarts,
+  // unlike container IDs, so it becomes the main label.
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.containers.output
+  forward_to = [loki.process.app_json.receiver]
+}
+
+loki.process "app_json" {
+  // Lines that are not JSON pass through unchanged, so other containers'
+  // plain-text logs still reach Loki.
+  stage.json {
+    expressions = {
+      level       = "level",
+      method      = "method",
+      path        = "path",
+      status      = "status",
+      duration_ms = "duration_ms",
+    }
+  }
+
+  // Label cardinality: only "level" (about 5 values) becomes an index label,
+  // next to the "service" and "container" labels from discovery.
+  // path, method and status are high-churn or unbounded in general, and as
+  // labels they would multiply the number of log streams. They are stored as
+  // structured metadata instead: filterable in queries, but not indexed.
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+
+  stage.structured_metadata {
+    values = {
+      method      = "",
+      path        = "",
+      status      = "",
+      duration_ms = "",
+    }
+  }
+
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
