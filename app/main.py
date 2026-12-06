@@ -1,4 +1,4 @@
-"""Small HTTP service: a root message, a health check and Prometheus metrics."""
+"""HTTP service: a root message, a health check and Prometheus metrics."""
 import json
 import logging
 import os
@@ -25,10 +25,12 @@ REQUEST_COUNT = Counter(
     "http_requests_total", "Total HTTP requests", ["method", "path", "status"]
 )
 ERROR_COUNT = Counter(
-    "http_errors_total", "Total HTTP responses with status 5xx", ["method", "path"]
+    "http_errors_total", "Total HTTP responses with status 5xx", [
+        "method", "path"]
 )
 REQUEST_LATENCY = Histogram(
-    "http_request_duration_seconds", "HTTP request latency in seconds", ["method", "path"]
+    "http_request_duration_seconds", "HTTP request latency in seconds", [
+        "method", "path"]
 )
 
 
