@@ -1,0 +1,88 @@
+# Thresholds and "for" durations are explained next to each rule, and again in
+# the README. The pattern: "for" is long enough to ignore one bad scrape or a
+# short spike, and short enough that a real outage is flagged within minutes.
+groups:
+  - name: app
+    rules:
+      - alert: AppDown
+        expr: up{job="app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "App instance {{ $labels.instance }} is down"
+          description: "Prometheus could not scrape /metrics for 1 minute. The scrape interval is 15s, so this is about four missed scrapes: long enough to ignore a single dropped scrape or a restart, short enough to page quickly for a one-container service."
+
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum(rate(http_errors_total[5m]))
+            /
+            sum(rate(http_requests_total[5m]))
+          ) > 0.05
+          and
+          sum(rate(http_requests_total[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5% of requests are failing with 5xx"
+          description: "5xx ratio over 5 minutes is above 5%. The second condition (over 0.1 requests per second, about 30 requests in the window) stops one failed request on an idle service from alerting. 'for: 5m' means the problem must persist, not just spike."
+
+      - alert: HighRequestLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 request latency is above 500 ms"
+          description: "This service normally answers in a few milliseconds, so 500 ms means something is badly wrong. 10 minutes avoids alerting on a brief burst, since latency percentiles are noisy at low traffic."
+
+  - name: host
+    rules:
+      - alert: HostDiskUsageHigh
+        expr: |
+          100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs"}
+                     / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs"}) > 80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Filesystem {{ $labels.mountpoint }} is over 80% full"
+          description: "80% leaves time to act before the disk fills. Disk usage grows slowly, so 10 minutes filters out temporary spikes such as a large image pull."
+
+      - alert: HostMemoryUsageHigh
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host memory usage is above 90%"
+          description: "Uses MemAvailable, which excludes reclaimable cache, so a busy page cache does not trigger it. 10 minutes avoids reacting to short allocation spikes."
+
+  - name: containers
+    rules:
+      - alert: ContainerMemoryNearLimit
+        expr: |
+          (
+            container_memory_working_set_bytes{name!=""}
+            /
+            on (name) container_spec_memory_limit_bytes{name!=""}
+          ) > 0.9
+          and on (name) container_spec_memory_limit_bytes{name!=""} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} is using over 90% of its memory limit"
+          description: "Working set (not total usage) is what the kernel uses to decide on OOM kills. Above 90% for 5 minutes means it is sitting close to the limit, not just touching it. Containers with no limit are excluded."
+
+      - alert: ContainerRestarted
+        expr: increase(container_start_time_seconds{name!=""}[10m]) > 0 and changes(container_start_time_seconds{name!=""}[10m]) > 0
+        for: 0m
+        labels:
+          severity: info
+        annotations:
+          summary: "Container {{ $labels.name }} restarted in the last 10 minutes"
+          description: "Informational. Repeated restarts usually mean a crash loop or an OOM kill."
