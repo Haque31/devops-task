@@ -1,0 +1,112 @@
+name: PR checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint, test, coverage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12" # same minor version as the Docker base image
+          cache: pip
+          cache-dependency-path: app/requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r app/requirements-dev.txt
+
+      - name: Lint
+        run: ruff check app
+
+      - name: Unit tests with coverage
+        working-directory: app
+        run: pytest --cov=main --cov-report=term-missing
+
+      - name: Coverage summary
+        working-directory: app
+        run: |
+          {
+            echo "### Test coverage"
+            python -m coverage report --format=markdown
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  lint-files:
+    name: Dockerfile and shell lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+
+  image:
+    name: Build, scan, smoke test image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image (single arch, loaded locally)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: devops-task:ci
+          build-args: APP_VERSION=ci-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Trivy runs from a pinned release binary, verified against a SHA-256 kept
+      # in this file, instead of aquasecurity/trivy-action. The action pulls in
+      # nested actions at job setup, and a missing nested tag fails the whole job
+      # in seconds before any step runs.
+      - name: Install Trivy (pinned, checksum verified)
+        env:
+          TRIVY_VERSION: "0.76.2"
+          TRIVY_SHA256: "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf" # Linux-64bit tarball
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o trivy.tar.gz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum --check --strict
+          tar -xzf trivy.tar.gz trivy
+          sudo install -m 0755 trivy /usr/local/bin/trivy
+          trivy --version
+
+      # The report step comes first so HIGH findings are visible even when the
+      # gate below fails the job on CRITICAL.
+      - name: Trivy report (HIGH and CRITICAL, informational)
+        run: trivy image --severity HIGH,CRITICAL --exit-code 0 devops-task:ci
+
+      - name: Trivy gate (fail on fixable CRITICAL)
+        run: trivy image --severity CRITICAL --ignore-unfixed --exit-code 1 devops-task:ci
+
+      - name: Smoke test /health
+        run: |
+          docker run -d --name smoke -p 8080:8080 devops-task:ci
+          for _ in $(seq 1 20); do
+            if curl -fsS http://localhost:8080/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs smoke
+          exit 1
